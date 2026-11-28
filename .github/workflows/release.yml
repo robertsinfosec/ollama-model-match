@@ -2,13 +2,19 @@ name: Release
 
 on:
   push:
-    branches: ['**']
+    branches-ignore:
+      - 'dependabot/**'
 
 permissions:
   contents: read
 
 jobs:
   release:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref_type == 'branch' &&
+      github.actor != 'dependabot[bot]' &&
+      !startsWith(github.ref_name, 'dependabot/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
