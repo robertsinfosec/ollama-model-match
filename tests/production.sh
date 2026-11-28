@@ -312,6 +312,49 @@ SH
     done
 }
 
+test_amd_overview_table_is_not_a_hardware_name() {
+    local workspace mode tool
+    for mode in json table-only; do
+        workspace=$(make_workspace "amd-overview-${mode}")
+        prepare_prereq_workspace "$workspace"
+        for tool in awk sed tr cut cp mv echo; do
+            ln -s "$(type -P "$tool")" "${workspace}/bin/${tool}"
+        done
+        cat > "${workspace}/bin/amd-smi" <<'SH'
+#!/usr/bin/env bash
+if [[ "$*" == 'static --gpu 0 --asic --json' && "${AMD_NAME_MODE:?}" == json ]]; then
+    printf '%s\n' '[{"gpu":0,"asic":{"market_name":"AMD Radeon 8060S"}}]'
+else
+    # Bare amd-smi is a table, not the old key:value test fixture. Older tools
+    # may also return this overview when given an unsupported query.
+    printf '%s\n' '| BDF GPU-Name | Mem-Uti Temp UEC Power-Usage |' '| 0000:c5:00.0 Radeon 8060S | 0%% 40C 0 25W |'
+fi
+SH
+        cat > "${workspace}/bin/free" <<'SH'
+#!/usr/bin/env bash
+printf 'Mem: 123 0 0 0 0 0\n'
+SH
+        chmod +x "${workspace}/bin/amd-smi" "${workspace}/bin/free"
+        # Also exercise repair of the malformed checkpoint from the screenshot.
+        write_specs "$workspace" <<'YAML'
+hardware:
+  gpu_name: ""
+  gpu_vram_gb: 'BDF GPU-Name | Mem-Uti Temp UEC Power-Usage | (unified memory)|123'
+thresholds: {vram_headroom_gb: 2}
+models: [{alias: keep, tag: keep}]
+rejected: []
+candidates: []
+YAML
+        PATH="${workspace}/bin" AMD_NAME_MODE="$mode" bash "${workspace}/src/01-assess.sh" > "${workspace}/stdout.log" 2> "${workspace}/stderr.log"
+        yq -e '.hardware.gpu_vendor == "amd" and .hardware.gpu_vram_gb == 123 and .hardware.gpu_name != "" and (.hardware.gpu_name | contains("|") | not) and .models[0].alias == "keep" and .thresholds.vram_headroom_gb == 2' "${workspace}/src/specs.yaml" >/dev/null || fail "amd-smi overview corrupted hardware fields (${mode})"
+        if [[ "$mode" == json ]]; then
+            yq -e '.hardware.gpu_name == "AMD Radeon 8060S (unified memory)"' "${workspace}/src/specs.yaml" >/dev/null || fail "structured AMD name was not used"
+        fi
+        pass "AMD overview is not parsed as a GPU name (${mode})"
+    done
+}
+
+test_amd_overview_table_is_not_a_hardware_name
 test_amd_fallback_warnings_do_not_corrupt_hardware_record
 test_filter_requires_explicit_retest_for_known_models
 test_large_parameter_names_do_not_match_small_suffixes

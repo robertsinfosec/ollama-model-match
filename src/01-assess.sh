@@ -44,8 +44,10 @@ detect_gpu() {
     # AMD — try amd-smi first (ROCm 6.x+), then rocm-smi
     if command -v amd-smi >/dev/null 2>&1; then
         local name vram
-        # amd-smi metric --gpu 0 (JSON or text)
-        name=$(amd-smi 2>/dev/null | grep -iE "card series|gpu" | head -1 | sed 's/.*: *//' | xargs || echo "")
+        # The default overview is a pipe-delimited table with a truncated name.
+        # Query ASIC metadata instead; unsupported JSON uses the existing label.
+        name=$(amd-smi static --gpu 0 --asic --json 2>/dev/null |
+            jq -r '[.. | objects | .market_name? | select(type == "string" and . != "" and . != "N/A")][0] // empty' 2>/dev/null || true)
         # Try to get VRAM from amd-smi
         vram=$(amd-smi 2>/dev/null | grep -iE "vram.*total|total.*vram|memory.*total" | head -1 | grep -oP '[0-9]+' | head -1 || echo "")
         if [[ -z "$name" ]]; then
@@ -202,6 +204,10 @@ log_info "Assessing hardware..."
 log_info ""
 
 gpu_info=$(detect_gpu)
+gpu_record_pattern='^(nvidia|amd|intel|apple|snapdragon|none)\|[^|]+\|[0-9]+([.][0-9]+)?$'
+if [[ "$gpu_info" == *$'\n'* || ! "$gpu_info" =~ $gpu_record_pattern ]]; then
+    die "GPU detection returned a malformed hardware record; specs.yaml was not changed."
+fi
 IFS='|' read -r gpu_type gpu_name gpu_vram <<< "$gpu_info"
 ram_gb=$(detect_ram)
 cpu=$(detect_cpu)
